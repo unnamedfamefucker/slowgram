@@ -62,6 +62,27 @@ jobs:
           echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
           echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
 
+          # Renew expired fake provisioning profiles (fake-codesigning expired 2026-10-30)
+          TMP_CERT_DIR="$(mktemp -d)"
+          openssl req -x509 -newkey rsa:2048 -keyout "$TMP_CERT_DIR/key.pem" -out "$TMP_CERT_DIR/cert.pem" \
+            -days 3650 -nodes -subj "/CN=slowgram-fake-profile" 2>/dev/null
+          for p in build-system/fake-codesigning/profiles/*.mobileprovision; do
+            security cms -D -i "$p" > "$TMP_CERT_DIR/profile.plist"
+            python3 - "$TMP_CERT_DIR/profile.plist" << 'PY'
+          import datetime, plistlib, sys
+          path = sys.argv[1]
+          with open(path, 'rb') as f:
+              data = plistlib.load(f)
+          data['ExpirationDate'] = datetime.datetime(2036, 10, 30, 17, 6, 30)
+          with open(path, 'wb') as f:
+              plistlib.dump(data, f)
+          PY
+            openssl smime -sign -in "$TMP_CERT_DIR/profile.plist" -out "$p" \
+              -signer "$TMP_CERT_DIR/cert.pem" -inkey "$TMP_CERT_DIR/key.pem" \
+              -outform DER -nodetach -binary
+          done
+          rm -rf "$TMP_CERT_DIR"
+
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
           python3 -u build-system/Make/Make.py \
             --overrideXcodeVersion \
@@ -71,7 +92,6 @@ jobs:
             --configurationPath="build-system/appstore-configuration.json" \
             --codesigningInformationPath=build-system/fake-codesigning \
             --configuration=release_arm64 \
-            --disableProvisioningProfiles \
             --buildNumber="$BUILD_NUMBER"
 
           OUTPUT_PATH="$GITHUB_WORKSPACE/build/artifacts"
