@@ -31,7 +31,8 @@ jobs:
           xcodebuild -version
 
       - name: Restore Bazel disk cache
-        uses: actions/cache@v4
+        id: cache-restore
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/bazel-disk-cache
           key: bazel-macos-${{ hashFiles('versions.json', 'MODULE.bazel.lock', 'WORKSPACE') }}-${{ github.sha }}
@@ -70,6 +71,7 @@ jobs:
             --configurationPath="build-system/appstore-configuration.json" \
             --codesigningInformationPath=build-system/fake-codesigning \
             --configuration=release_arm64 \
+            --disableProvisioningProfiles \
             --buildNumber="$BUILD_NUMBER"
 
           OUTPUT_PATH="$GITHUB_WORKSPACE/build/artifacts"
@@ -87,6 +89,13 @@ jobs:
           path: build/artifacts/slowgram.ipa
           if-no-files-found: error
           retention-days: 14
+
+      - name: Save Bazel disk cache
+        if: always() && steps.cache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/bazel-disk-cache
+          key: bazel-macos-${{ hashFiles('versions.json', 'MODULE.bazel.lock', 'WORKSPACE') }}-${{ github.sha }}
 
       - name: Clean temporary build files (keep Bazel cache)
         if: always()
