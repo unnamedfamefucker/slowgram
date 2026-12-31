@@ -1,0 +1,96 @@
+name: Build slowgram IPA
+
+on:
+  push:
+    branches: [ master, main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: 'recursive'
+          fetch-depth: '1'
+
+      - name: Set active Xcode path
+        run: |
+          XCODE_VERSION=$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')
+          TARGET_XCODE="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          if [ -d "$TARGET_XCODE" ]; then
+            sudo xcode-select -s "$TARGET_XCODE"
+          else
+            LATEST_XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+            echo "Xcode ${XCODE_VERSION} not found, falling back to ${LATEST_XCODE}"
+            sudo xcode-select -s "${LATEST_XCODE}/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: Restore Bazel disk cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/bazel-disk-cache
+          key: bazel-macos-${{ hashFiles('versions.json', 'MODULE.bazel.lock', 'WORKSPACE') }}-${{ github.sha }}
+          restore-keys: |
+            bazel-macos-${{ hashFiles('versions.json', 'MODULE.bazel.lock', 'WORKSPACE') }}-
+            bazel-macos-
+
+      - name: Prepare canonical source directory
+        run: |
+          SOURCE_DIR=/Users/Shared/telegram-ios
+          sudo rm -rf "$SOURCE_DIR"
+          sudo mkdir -p /Users/Shared
+          cp -R "$GITHUB_WORKSPACE" "$SOURCE_DIR"
+
+      - name: Build slowgram IPA
+        run: |
+          SOURCE_DIR=/Users/Shared/telegram-ios
+          BAZEL_USER_ROOT="/private/var/tmp/_bazel_containerhost"
+          BAZEL_CACHE_DIR="$HOME/.cache/bazel-disk-cache"
+          mkdir -p "$BAZEL_CACHE_DIR"
+
+          cd "$SOURCE_DIR"
+
+          BUILD_NUMBER_OFFSET="$(cat build_number_offset)"
+          APP_VERSION=$(python3 -c 'import json; print(json.load(open("versions.json"))["app"])')
+          BUILD_NUMBER=$((10000 + BUILD_NUMBER_OFFSET + ${{ github.run_number }}))
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py \
+            --bazelUserRoot="$BAZEL_USER_ROOT" \
+            --cacheDir="$BAZEL_CACHE_DIR" \
+            build \
+            --configurationPath="build-system/appstore-configuration.json" \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_arm64 \
+            --buildNumber="$BUILD_NUMBER"
+
+          OUTPUT_PATH="$GITHUB_WORKSPACE/build/artifacts"
+          rm -rf "$OUTPUT_PATH"
+          mkdir -p "$OUTPUT_PATH"
+          for f in bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa; do
+            cp "$f" "$OUTPUT_PATH/slowgram.ipa"
+          done
+          ls -lh "$OUTPUT_PATH/slowgram.ipa"
+
+      - name: Upload slowgram.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: slowgram-ipa-${{ env.APP_VERSION }}-${{ env.BUILD_NUMBER }}
+          path: build/artifacts/slowgram.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Clean temporary build files (keep Bazel cache)
+        if: always()
+        run: |
+          rm -rf /Users/Shared/telegram-ios/build/DSYMs
+          rm -rf "$GITHUB_WORKSPACE/build/artifacts"
+          rm -rf /Users/Shared/telegram-ios
+          echo "Temporary build files cleaned; Bazel disk cache preserved at $HOME/.cache/bazel-disk-cache"
