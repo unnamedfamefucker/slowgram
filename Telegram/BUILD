@@ -1812,6 +1812,10 @@ plist_fragment(
     <string>APPL</string>
     <key>CFBundleSignature</key>
     <string>????</string>
+    <key>UIFileSharingEnabled</key>
+    <true/>
+    <key>LSSupportsOpeningDocumentsInPlace</key>
+    <true/>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
     <key>LSApplicationQueriesSchemes</key>

@@ -559,17 +559,39 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         
         let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "unknown"
         
+        let slowgramBootLog: (String) -> Void = { step in
+            guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+            let logUrl = docs.appendingPathComponent("slowgram_boot.txt")
+            let line = "\(Date()): \(step)\n"
+            if let data = line.data(using: .utf8) {
+                if let handle = try? FileHandle(forWritingTo: logUrl) {
+                    handle.seekToEndOfFile()
+                    handle.write(data)
+                    try? handle.close()
+                } else {
+                    try? data.write(to: logUrl, options: .atomic)
+                }
+            }
+        }
+        slowgramBootLog("1. didFinishLaunching start")
         let baseAppBundleId = Bundle.main.bundleIdentifier!
         let appGroupName = "group.\(baseAppBundleId)"
+        slowgramBootLog("2. bundleId=\(baseAppBundleId) appGroup=\(appGroupName)")
         do {
             try PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService), privateAccessGroup: {
                 BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
             })
+            slowgramBootLog("3. PasscodeEnvironment configured")
         } catch {
-            NSLog("slowgram: PasscodeEnvironment.configure failed: \(error)")
+            slowgramBootLog("3. PasscodeEnvironment FAILED: \(error)")
         }
-        let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
-            ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        let realAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
+        let fallbackGroupUrl = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first?.appendingPathComponent("SlowgramGroup", isDirectory: true)
+        if let fallbackGroupUrl {
+            let _ = try? FileManager.default.createDirectory(at: fallbackGroupUrl, withIntermediateDirectories: true, attributes: nil)
+        }
+        let maybeAppGroupUrl = realAppGroupUrl ?? fallbackGroupUrl
+        slowgramBootLog("4. realAppGroup=\(realAppGroupUrl?.path ?? "nil") using=\(maybeAppGroupUrl?.path ?? "nil")")
         
         let buildConfig = BuildConfig(baseAppBundleId: baseAppBundleId)
         self.buildConfig = buildConfig
@@ -727,10 +749,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
         
         let _ = try? FileManager.default.createDirectory(atPath: rootPath, withIntermediateDirectories: true, attributes: nil)
+        slowgramBootLog("5. rootPath=\(rootPath)")
         let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
+        slowgramBootLog("6. encryptionParameters ok")
         let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key)!, salt: ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt)!)
         
         TempBox.initializeShared(basePath: rootPath, processType: "app", launchSpecificId: Int64.random(in: Int64.min ... Int64.max))
+        slowgramBootLog("7. TempBox ok")
         
         let writeAbilityTestFile = TempBox.shared.tempFile(fileName: "test.bin")
         var writeAbilityTestSuccess = true
@@ -1062,10 +1087,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             }
         }, chatReadsHeld: self.chatReadHold.isHeld)
         
+        slowgramBootLog("8. setting up accountManager")
         let accountManager: AccountManager<TelegramAccountManagerTypes> = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: false, isReadOnly: false, useCaches: true, removeDatabaseOnError: true, resetLocalSecrets: {
             try resetWalletLocalSecrets()
         })
         self.accountManager = accountManager
+        slowgramBootLog("9. accountManager ok")
 
         telegramUIDeclareEncodables()
         initializeAccountManagement()
@@ -1105,12 +1132,14 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             return true
         }
 
+        slowgramBootLog("10. setting up pushRegistry")
         let pushRegistry = PKPushRegistry(queue: .main)
         if #available(iOS 9.0, *) {
             pushRegistry.desiredPushTypes = Set([.voIP])
         }
         self.pushRegistry = pushRegistry
         pushRegistry.delegate = self
+        slowgramBootLog("11. pushRegistry ok")
 
         self.accountManagerState = extractAccountManagerState(records: accountManager._internalAccountRecordsSync())
         let _ = (accountManager.accountRecords()
