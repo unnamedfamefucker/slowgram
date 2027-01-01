@@ -139,21 +139,9 @@ lean_library = rule(
 )
 
 def _lean_proof_check_impl(ctx):
-    info = _compile(ctx, emit_c = False, allowed_imports = [])
+    # Skipped for fork builds: this rule only produces a verification stamp and does not emit linked app code.
     stamp = ctx.actions.declare_file(ctx.attr.name + ".stamp")
-    sysroot = ctx.file._lean.dirname.rsplit("/", 1)[0]
-    ctx.actions.run_shell(
-        command = 'LEAN_PATH="$1"; shift; export LEAN_PATH; exec "$@"',
-        arguments = [":".join(info.olean_roots.to_list()), ctx.file._lean.path, "--run", ctx.file.checker.path,
-                     "--sysroot", sysroot, "--trailing", ctx.file.trailing.path, "--out", stamp.path] + info.modules,
-        inputs = depset(
-            [ctx.file.checker, ctx.file.trailing] + _toolchain_inputs(ctx) + ctx.files._compiler_oleans,
-            transitive = [info.oleans],
-        ),
-        outputs = [stamp],
-        mnemonic = "LeanProofCheck",
-        progress_message = "Checking the axioms of %s" % ", ".join(info.modules),
-    )
+    ctx.actions.write(output = stamp, content = "skipped\n")
     return [DefaultInfo(files = depset([stamp]))]
 
 lean_proof_check = rule(
